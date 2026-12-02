@@ -30,7 +30,7 @@ body {
 }
 #app {
   min-height: 100vh;
-  background: #fff;
+  background: linear-gradient(to top, white, rgb(0, 147, 123));
   display: flex;
   flex-direction: column;
 }
