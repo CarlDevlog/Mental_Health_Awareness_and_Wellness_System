@@ -18,6 +18,8 @@ const Store = (() => {
         nickname: "sam",
         role: "student",
         password: "student123",
+        created: today(-20),
+        shareClinic: true,
       },
       {
         id: "2026-0002",
@@ -25,6 +27,8 @@ const Store = (() => {
         nickname: "juan",
         role: "student",
         password: "student123",
+        created: today(-12),
+        shareClinic: true,
       },
       {
         id: "2026-0003",
@@ -32,6 +36,7 @@ const Store = (() => {
         nickname: "mia",
         role: "student",
         password: "student123",
+        created: today(-6),
       },
       {
         id: "clinic01",
@@ -39,6 +44,15 @@ const Store = (() => {
         nickname: "clinic",
         role: "clinic",
         password: "clinic123",
+        created: today(-30),
+      },
+      {
+        id: "admin01",
+        name: "System Admin",
+        nickname: "admin",
+        role: "admin",
+        password: "admin123",
+        created: today(-30),
       },
     ],
     moods: [
@@ -123,6 +137,8 @@ const Store = (() => {
         date: today(-1),
         status: "Needs Follow-up",
         response: "",
+        priority: "Urgent",
+        notes: "Follow up this week. Offer an appointment.",
       },
     ],
     resources: [
@@ -312,6 +328,38 @@ const Store = (() => {
       /* storage blocked */
     }
   };
+  const DEFAULT_SETTINGS = {
+    appName: "Mental Health & Wellness App",
+    school: "Cavite State University - Bacoor",
+    clinicHours: "Monday to Friday, 9:00 AM to 4:00 PM",
+    days: [1, 2, 3, 4, 5],
+    slots: ["9:00 AM", "10:00 AM", "11:00 AM", "1:00 PM", "2:00 PM", "3:00 PM"],
+  };
+  const migrate = () => {
+    if (!db.users.some((u) => u.role === "admin"))
+      db.users.push({
+        id: "admin01",
+        name: "System Admin",
+        nickname: "admin",
+        role: "admin",
+        password: "admin123",
+        created: today(),
+      });
+    db.reports.forEach((r) => {
+      if (!r.status) r.status = "Open";
+    });
+    db.exlog = db.exlog || [];
+    db.gratitude = db.gratitude || [];
+    db.nextId.ex = db.nextId.ex || 1;
+    db.nextId.grat = db.nextId.grat || 1;
+    db.nextId.log = db.nextId.log || 1;
+    db.settings = Object.assign({}, DEFAULT_SETTINGS, db.settings || {});
+    db.log = db.log || [];
+    db.concerns.forEach((c) => {
+      if (!c.priority) c.priority = "Normal";
+      if (c.notes === undefined) c.notes = "";
+    });
+  };
   const load = () => {
     try {
       db = JSON.parse(localStorage.getItem(KEY));
@@ -322,10 +370,8 @@ const Store = (() => {
       db = seed();
       save();
     }
-    db.exlog = db.exlog || [];
-    db.gratitude = db.gratitude || [];
-    db.nextId.ex = db.nextId.ex || 1;
-    db.nextId.grat = db.nextId.grat || 1;
+    migrate();
+    save();
   };
   load();
 
@@ -349,6 +395,21 @@ const Store = (() => {
     db.users
       .filter((u) => u.role === "clinic")
       .forEach((u) => notify(u.id, text, go));
+  const notifyAdmin = (text, go) =>
+    db.users
+      .filter((u) => u.role === "admin")
+      .forEach((u) => notify(u.id, text, go));
+  const logAct = (text) => {
+    const who = db.session ? db.session.id : "system";
+    db.log.push({
+      id: db.nextId.log++,
+      time: new Date().toISOString(),
+      actor: who,
+      role: db.session ? db.session.role : "system",
+      text,
+    });
+    if (db.log.length > 300) db.log = db.log.slice(-300);
+  };
   const relation = (a, b) =>
     db.friends.find(
       (f) => (f.a === a && f.b === b) || (f.a === b && f.b === a),
@@ -365,6 +426,7 @@ const Store = (() => {
           x.password === password,
       );
       if (!u) return null;
+      if (u.active === false) return { disabled: true };
       db.session = { id: u.id, name: u.name, role: u.role };
       save();
       return db.session;
@@ -383,7 +445,15 @@ const Store = (() => {
         )
       )
         return "That nickname is already taken. Please choose another.";
-      db.users.push({ id, name, nickname, role: "student", password });
+      db.users.push({
+        id,
+        name,
+        nickname,
+        role: "student",
+        password,
+        created: today(),
+      });
+      notifyAdmin("New student registered: @" + nickname, "users");
       save();
       return null;
     },
@@ -396,6 +466,7 @@ const Store = (() => {
     },
     reset() {
       db = seed();
+      migrate();
       save();
     },
 
@@ -491,7 +562,7 @@ const Store = (() => {
     },
 
     // Mental Health Concerns
-    addConcern(studentId, message, anonymous) {
+    addConcern(studentId, message, anonymous, urgent) {
       let code;
       do {
         code = "MH-" + (1000 + Math.floor(Math.random() * 9000));
@@ -504,8 +575,15 @@ const Store = (() => {
         date: today(),
         status: "New",
         response: "",
+        priority: urgent ? "Urgent" : "Normal",
+        notes: "",
       });
-      notifyClinic("New concern submitted (" + code + ")", "concerns");
+      notifyClinic(
+        (urgent ? "URGENT concern submitted (" : "New concern submitted (") +
+          code +
+          ")",
+        "concerns",
+      );
       save();
       return code;
     },
@@ -528,6 +606,23 @@ const Store = (() => {
       const c = db.concerns.find((x) => x.id === id);
       if (c) {
         c.status = status;
+        logAct("Set concern " + c.code + " to " + status);
+        save();
+      }
+    },
+    setPriority(id, p) {
+      const c = db.concerns.find((x) => x.id === id);
+      if (c) {
+        c.priority = p;
+        logAct("Set concern " + c.code + " priority to " + p);
+        save();
+      }
+    },
+    setNote(id, text) {
+      const c = db.concerns.find((x) => x.id === id);
+      if (c) {
+        c.notes = text;
+        logAct("Updated private note on concern " + c.code);
         save();
       }
     },
@@ -536,6 +631,7 @@ const Store = (() => {
       if (!c) return;
       c.response = text;
       if (c.status === "New") c.status = "Reviewed";
+      logAct("Replied to concern " + c.code);
       if (c.studentId)
         notify(
           c.studentId,
@@ -562,6 +658,7 @@ const Store = (() => {
         .filter(
           (u) =>
             u.role === "student" &&
+            u.active !== false &&
             u.id !== me &&
             (u.nickname.toLowerCase().includes(q) || u.id.toLowerCase() === q),
         )
@@ -667,7 +764,12 @@ const Store = (() => {
         reporter: me,
         reported: other,
         date: today(),
+        status: "Open",
       });
+      notifyAdmin(
+        "A buddy chat was reported: " + nick(me) + " reported " + nick(other),
+        "reports",
+      );
       notifyClinic(
         "A buddy chat was reported: " + nick(me) + " reported " + nick(other),
         "concerns",
@@ -715,6 +817,10 @@ const Store = (() => {
       const a = db.appointments.find((x) => x.id === id);
       if (!a) return;
       Object.assign(a, patch);
+      if (patch.status)
+        logAct(
+          "Appointment " + a.date + " " + a.slot + " set to " + patch.status,
+        );
       if (patch.status && patch.status !== "Cancelled")
         notify(
           a.studentId,
@@ -736,6 +842,7 @@ const Store = (() => {
     },
     addAnnouncement(title, body) {
       db.announcements.push({ id: nid("ann"), title, body, date: today() });
+      logAct("Posted announcement: " + title);
       db.users
         .filter((u) => u.role === "student")
         .forEach((u) => notify(u.id, "New announcement: " + title, "home"));
@@ -743,6 +850,7 @@ const Store = (() => {
     },
     deleteAnnouncement(id) {
       db.announcements = db.announcements.filter((a) => a.id !== id);
+      logAct("Deleted an announcement");
       save();
     },
 
@@ -811,6 +919,365 @@ const Store = (() => {
       return db.gratitude
         .filter((g) => g.studentId === sid)
         .sort((a, b) => b.id - a.id);
+    },
+
+    // ---------- Admin ----------
+    hotline() {
+      const h = db.resources.find((r) => r.type === "Hotline");
+      return h && h.contact ? h.contact : "0919-057-1553";
+    },
+    allUsers() {
+      return db.users.slice();
+    },
+    userStats(id) {
+      const m = db.moods.filter((x) => x.studentId === id);
+      return {
+        checkins: m.length,
+        last: m.reduce((a, x) => (x.date > a ? x.date : a), ""),
+        concerns: db.concerns.filter((c) => c.studentId === id).length,
+        appts: db.appointments.filter((a) => a.studentId === id).length,
+        buddies: db.friends.filter(
+          (f) => f.status === "accepted" && (f.a === id || f.b === id),
+        ).length,
+      };
+    },
+    resetPassword(id, pw) {
+      const u = user(id);
+      if (!u || u.role === "admin") return false;
+      u.password = pw;
+      logAct("Reset password for " + id);
+      notify(id, "Your password was reset by the administrator", "home");
+      save();
+      return true;
+    },
+    addClinic(id, name, pw) {
+      id = id.trim();
+      name = name.trim();
+      if (!/^[A-Za-z0-9_.-]{3,20}$/.test(id))
+        return "Username must be 3-20 letters, numbers, dot, dash or underscore.";
+      if (
+        db.users.some(
+          (x) =>
+            x.id.toLowerCase() === id.toLowerCase() ||
+            x.nickname.toLowerCase() === id.toLowerCase(),
+        )
+      )
+        return "That username is already used.";
+      db.users.push({
+        id,
+        name,
+        nickname: id,
+        role: "clinic",
+        password: pw,
+        created: today(),
+      });
+      logAct("Created clinic account " + id);
+      save();
+      return null;
+    },
+    changePassword(id, oldPw, newPw) {
+      const u = user(id);
+      if (!u) return "Account not found.";
+      if (u.password !== oldPw) return "Current password is incorrect.";
+      if (newPw.length < 6)
+        return "New password must be at least 6 characters.";
+      u.password = newPw;
+      logAct("Changed own password");
+      save();
+      return null;
+    },
+    deleteUser(id) {
+      const u = user(id);
+      if (!u || u.role === "admin") return false;
+      db.users = db.users.filter((x) => x.id !== id);
+      db.moods = db.moods.filter((x) => x.studentId !== id);
+      db.concerns = db.concerns.filter((x) => x.studentId !== id);
+      db.friends = db.friends.filter((f) => f.a !== id && f.b !== id);
+      db.messages = db.messages.filter((m) => m.from !== id && m.to !== id);
+      db.reports = db.reports.filter(
+        (r) => r.reporter !== id && r.reported !== id,
+      );
+      db.appointments = db.appointments.filter((a) => a.studentId !== id);
+      db.notifs = db.notifs.filter((n) => n.userId !== id);
+      Object.keys(db.checks).forEach((k) => {
+        if (k.startsWith(id + "|")) delete db.checks[k];
+      });
+      db.exlog = db.exlog.filter((e) => e.studentId !== id);
+      db.gratitude = db.gratitude.filter((g) => g.studentId !== id);
+      delete db.quiz[id];
+      logAct("Deleted student " + id + " and all records");
+      save();
+      return true;
+    },
+    saveResource(id, data) {
+      if (id) {
+        const r = db.resources.find((x) => x.id === id);
+        if (r) Object.assign(r, data);
+      } else
+        db.resources.push(
+          Object.assign(
+            { id: Math.max(0, ...db.resources.map((r) => r.id)) + 1 },
+            data,
+          ),
+        );
+      logAct((id ? "Edited" : "Added") + " resource: " + data.title);
+      save();
+    },
+    deleteResource(id) {
+      logAct("Deleted resource #" + id);
+      db.resources = db.resources.filter((r) => r.id !== id);
+      save();
+    },
+    reportsList() {
+      return db.reports.slice().sort((a, b) => b.id - a.id);
+    },
+    resolveReport(id) {
+      const r = db.reports.find((x) => x.id === id);
+      if (r) {
+        r.status = "Resolved";
+        logAct("Resolved a buddy chat report");
+        save();
+      }
+    },
+    warnUser(id) {
+      logAct("Sent a conduct reminder to " + id);
+      notify(
+        id,
+        "Reminder from the administrator: please keep buddy chats respectful and kind. If you need help, contact the clinic.",
+        "buddies",
+      );
+      save();
+    },
+    removeLink(a, b) {
+      const f = relation(a, b);
+      if (f) {
+        logAct("Removed buddy link " + a + " / " + b);
+        this.removeBuddy(f.id);
+      }
+    },
+    stats() {
+      const students = db.users.filter((u) => u.role === "student"),
+        dayList = dates(14).reverse();
+      const mood30 = { Happy: 0, Okay: 0, Sad: 0, Stressed: 0 },
+        set30 = new Set(dates(30));
+      db.moods
+        .filter((m) => set30.has(m.date))
+        .forEach((m) => mood30[m.mood]++);
+      const cStat = (s) => db.concerns.filter((c) => c.status === s).length,
+        aStat = (s) => db.appointments.filter((a) => a.status === s).length;
+      return {
+        students: students.length,
+        clinic: db.users.filter((u) => u.role === "clinic").length,
+        checkins: db.moods.length,
+        checkinsToday: db.moods.filter((m) => m.date === today()).length,
+        activeWeek: new Set(
+          db.moods
+            .filter((m) => dates(7).includes(m.date))
+            .map((m) => m.studentId),
+        ).size,
+        concerns: db.concerns.length,
+        anon: db.concerns.filter((c) => !c.studentId).length,
+        cNew: cStat("New"),
+        cRev: cStat("Reviewed"),
+        cFu: cStat("Needs Follow-up"),
+        appts: db.appointments.length,
+        aPend: aStat("Pending"),
+        aConf: aStat("Approved") + aStat("Rescheduled"),
+        aOther: aStat("Declined") + aStat("Cancelled"),
+        exercises: db.exlog.length,
+        journals: db.gratitude.length,
+        buddies: db.friends.filter((f) => f.status === "accepted").length,
+        msgs: db.messages.length,
+        reportsOpen: db.reports.filter((r) => r.status === "Open").length,
+        reportsAll: db.reports.length,
+        lowMood: students.filter((u) =>
+          [0, 1, 2].every((i) => {
+            const m = db.moods.find(
+              (x) => x.studentId === u.id && x.date === today(-i),
+            );
+            return m && (m.mood === "Sad" || m.mood === "Stressed");
+          }),
+        ).length,
+        mood30,
+        daily: dayList.map((d) => ({
+          d,
+          n: db.moods.filter((m) => m.date === d).length,
+        })),
+        recent: []
+          .concat(
+            db.concerns.map((c) => ({
+              k: c.id,
+              d: c.date,
+              t: "Concern " + c.code + " submitted (" + c.status + ")",
+            })),
+            db.appointments.map((a) => ({
+              k: a.id,
+              d: a.date,
+              t: "Appointment request: " + a.status,
+            })),
+            db.reports.map((r) => ({
+              k: r.id,
+              d: r.date,
+              t: "Buddy chat report (" + r.status + ")",
+            })),
+            db.users
+              .filter((u) => u.role === "student" && u.created)
+              .map((u) => ({
+                k: 0,
+                d: u.created,
+                t: "Student registered: @" + u.nickname,
+              })),
+          )
+          .sort((a, b) => b.d.localeCompare(a.d) || b.k - a.k)
+          .slice(0, 8),
+      };
+    },
+
+    // ---------- v7: settings, share, availability, logs, backup ----------
+    settings() {
+      return db.settings;
+    },
+    saveSettings(patch) {
+      Object.assign(db.settings, patch);
+      logAct("Updated system settings");
+      save();
+    },
+    setShareClinic(id, val) {
+      const u = user(id);
+      if (u) {
+        u.shareClinic = !!val;
+        save();
+      }
+    },
+    sharesWithClinic(id) {
+      const u = user(id);
+      return !!(u && u.shareClinic);
+    },
+    sharedStudents() {
+      return db.users.filter(
+        (u) => u.role === "student" && u.shareClinic && u.active !== false,
+      );
+    },
+    trend(id, days) {
+      return dates(days)
+        .reverse()
+        .map((d) => {
+          const m = db.moods.find((x) => x.studentId === id && x.date === d);
+          return { d, mood: m ? m.mood : null };
+        });
+    },
+    isLow(id) {
+      return [0, 1, 2].every((i) => {
+        const m = db.moods.find(
+          (x) => x.studentId === id && x.date === today(-i),
+        );
+        return m && (m.mood === "Sad" || m.mood === "Stressed");
+      });
+    },
+    setActive(id, val) {
+      const u = user(id);
+      if (!u || u.role === "admin") return false;
+      u.active = !!val;
+      logAct((val ? "Activated " : "Deactivated ") + "account " + id);
+      save();
+      return true;
+    },
+    logs() {
+      return db.log.slice().reverse();
+    },
+    exportData() {
+      return {
+        users: db.users.map((u) => ({
+          id: u.id,
+          name: u.name,
+          nickname: u.nickname,
+          role: u.role,
+          active: u.active === false ? "No" : "Yes",
+          registered: u.created || "",
+        })),
+        concerns: db.concerns.map((c) => ({
+          code: c.code,
+          date: c.date,
+          status: c.status,
+          priority: c.priority,
+          anonymous: c.studentId ? "No" : "Yes",
+          studentId: c.studentId || "",
+          replied: c.response ? "Yes" : "No",
+        })),
+        appointments: db.appointments.map((a) => ({
+          id: a.id,
+          studentId: a.studentId,
+          date: a.date,
+          time: a.slot,
+          status: a.status,
+        })),
+        moods: db.moods.map((m) => ({
+          studentId: m.studentId,
+          date: m.date,
+          mood: m.mood,
+        })),
+        exercises: db.exlog.map((e) => ({
+          studentId: e.studentId,
+          date: e.date,
+          exercise: e.title,
+          minutes: e.mins,
+        })),
+        resources: db.resources.map((r) => ({
+          id: r.id,
+          title: r.title,
+          type: r.type,
+          contact: r.contact || "",
+        })),
+      };
+    },
+    backup() {
+      const copy = JSON.parse(JSON.stringify(db));
+      copy.session = null;
+      logAct("Downloaded a backup");
+      save();
+      return JSON.stringify(copy);
+    },
+    restore(text) {
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch (e) {
+        return "That file is not a valid backup.";
+      }
+      if (
+        !data ||
+        !Array.isArray(data.users) ||
+        !Array.isArray(data.moods) ||
+        !Array.isArray(data.concerns) ||
+        !data.nextId
+      )
+        return "That file is not a valid backup of this system.";
+      const keep = db.session;
+      db = data;
+      db.session = keep;
+      migrate();
+      db.log = db.log || [];
+      logAct("Restored data from a backup");
+      save();
+      return null;
+    },
+    weeks(n) {
+      const out = [];
+      for (let i = n - 1; i >= 0; i--) {
+        const set = new Set(
+          Array.from({ length: 7 }, (_, k) => today(-(i * 7 + k))),
+        );
+        out.push({
+          label: (() => {
+            const d = new Date();
+            d.setDate(d.getDate() - i * 7 - 6);
+            return d.getMonth() + 1 + "/" + d.getDate();
+          })(),
+          concerns: db.concerns.filter((c) => set.has(c.date)).length,
+          checkins: db.moods.filter((m) => set.has(m.date)).length,
+        });
+      }
+      return out;
     },
 
     // Stress self-check (result only)

@@ -32,14 +32,17 @@ const DAILY_TIPS = [
   "Getting enough sleep makes problems feel smaller.",
   "Asking for help is a sign of strength, not weakness.",
 ];
-const SLOTS = [
+const ALL_SLOTS = [
+  "8:00 AM",
   "9:00 AM",
   "10:00 AM",
   "11:00 AM",
   "1:00 PM",
   "2:00 PM",
   "3:00 PM",
+  "4:00 PM",
 ];
+const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const QUIZ = [
   "I felt overwhelmed by schoolwork.",
   "I had trouble sleeping.",
@@ -49,6 +52,24 @@ const QUIZ = [
   "I avoided friends or family.",
 ];
 const QUIZ_OPTS = ["Never", "Sometimes", "Often", "Almost always"];
+const TEMPLATES = [
+  [
+    "Thank you for reaching out",
+    "Thank you for reaching out. We read your concern and we are here for you. You are not alone.",
+  ],
+  [
+    "Offer an appointment",
+    "Thank you for sharing this. We would like to talk with you in person. Please request an appointment on the Visits tab at a time that works for you.",
+  ],
+  [
+    "Study stress tips",
+    "It is normal to feel stressed about schoolwork. Try breaking tasks into small steps and take short breaks. Please visit the clinic if it keeps getting harder.",
+  ],
+  [
+    "Urgent: please come to the clinic",
+    "We are concerned about you. Please come to the clinic as soon as you can, or call the hotline right away if you feel unsafe.",
+  ],
+];
 const CRISIS = [
   "kill myself",
   "suicide",
@@ -60,7 +81,7 @@ const CRISIS = [
   "self-harm",
   "no reason to live",
 ];
-const HOTLINE = "0919-057-1553";
+let HOTLINE = "0919-057-1553";
 const EXERCISES = [
   {
     id: "box",
@@ -299,6 +320,15 @@ let breathTimer = null,
   codeResult = undefined;
 let run = null,
   runTimer = null;
+let adminTab = "dashboard",
+  editRes = null,
+  logFilter = "All";
+const _n = new Date();
+let apY = _n.getFullYear(),
+  apM = _n.getMonth(),
+  apDay = null,
+  rFrom = "",
+  rTo = "";
 let openChat = null,
   buddyQuery = "",
   chatAlert = false,
@@ -362,13 +392,13 @@ function go(t) {
 
 function header(user) {
   const n = user ? Store.unread(user.id) : 0;
-  return `<header class="top noprint"><span class="logo">💚</span><h1>Mental Health &amp; Wellness App</h1>
+  return `<header class="top noprint"><span class="logo">💚</span><h1>${esc(Store.settings().appName)}</h1>
   ${
     user
       ? `<span class="who">${esc(user.name)}</span><button class="bell" id="bellBtn" aria-label="Notifications">🔔${n ? `<span class="badge">${n}</span>` : ""}</button>
   <button class="menu-btn" id="menuBtn" aria-label="Menu">☰</button>
-  <div class="menu" id="menu"><div>${esc(user.name)}<br><small>${user.role === "clinic" ? "Clinic Personnel" : "Student · @" + esc(Store.user(user.id).nickname)} · ${esc(user.id)}</small></div>
-  <button id="logoutBtn">Log out</button></div>`
+  <div class="menu" id="menu"><div>${esc(user.name)}<br><small>${user.role === "clinic" ? "Clinic Personnel" : user.role === "admin" ? "Administrator" : "Student · @" + esc(Store.user(user.id).nickname)} · ${esc(user.id)}</small></div>
+  <button id="pwBtn">Change password</button><button id="logoutBtn">Log out</button></div>`
       : ""
   }</header>`;
 }
@@ -387,7 +417,18 @@ function bindHeader(user) {
     if (user.role === "clinic") {
       clinicTab = "notifs";
       render();
+    } else if (user.role === "admin") {
+      adminTab = "notifs";
+      render();
     } else go("notifs");
+  };
+  document.getElementById("pwBtn").onclick = () => {
+    const o = prompt("Enter your current password:");
+    if (o === null) return;
+    const n = prompt("Enter a new password (at least 6 characters):");
+    if (n === null) return;
+    const m = Store.changePassword(user.id, o, n);
+    toast(m || "Password changed");
   };
   document.getElementById("logoutBtn").onclick = () => {
     closeCalm();
@@ -396,9 +437,12 @@ function bindHeader(user) {
     Store.logout();
     tab = "home";
     clinicTab = "concerns";
+    adminTab = "dashboard";
+    editRes = null;
     selectedMood = null;
     authMode = "login";
     lastCode = null;
+    apDay = null;
     codeResult = undefined;
     openChat = null;
     showReport = false;
@@ -472,7 +516,7 @@ function renderLogin() {
   const su = authMode === "signup";
   $app.innerHTML =
     header(null) +
-    `<main class="login"><div class="logo">💚</div><h2>${su ? "Create your student account" : "Welcome! Please log in"}</h2>
+    `<main class="login"><div class="logo">💚</div><h2>${su ? "Create your student account" : "Welcome! Please log in"}</h2><p class="muted" style="text-align:center;margin-top:-6px">${esc(Store.settings().school)}</p>
   <form id="loginForm" autocomplete="off">
     ${su ? '<label for="nm">Full Name</label><input type="text" id="nm" required><label for="nk">Nickname (buddies will see this)</label><input type="text" id="nk" required maxlength="15" placeholder="e.g. mia_23">' : ""}
     <label for="uid">${su ? "Student ID" : "Student ID / Username"}</label><input type="text" id="uid" required>
@@ -484,7 +528,7 @@ function renderLogin() {
   ${
     su
       ? '<div class="demo">Use a fake ID and password for this prototype. Do not enter real passwords.</div>'
-      : `<div class="demo"><b>Sample accounts (fictional)</b><br>Student: 2026-0001 / student123 (nickname sam)<br>Other students: 2026-0002 (juan), 2026-0003 (mia), same password<br>Clinic: clinic01 / clinic123</div>
+      : `<div class="demo"><b>Sample accounts (fictional)</b><br>Student: 2026-0001 / student123 (nickname sam)<br>Other students: 2026-0002 (juan), 2026-0003 (mia), same password<br>Clinic: clinic01 / clinic123<br>Admin: admin01 / admin123</div>
   <button class="btn ghost" id="resetBtn" style="font-size:13px;padding:8px">Reset sample data</button>`
   }</main>`;
   const err = (m) => (document.getElementById("err").textContent = m);
@@ -513,10 +557,15 @@ function renderLogin() {
       render();
       return;
     }
-    if (!Store.login(id, pw))
-      return err("Incorrect ID or password. Please try again.");
+    const lr = Store.login(id, pw);
+    if (!lr) return err("Incorrect ID or password. Please try again.");
+    if (lr.disabled)
+      return err(
+        "This account has been deactivated. Please contact the administrator.",
+      );
     tab = "home";
     clinicTab = "concerns";
+    adminTab = "dashboard";
     render();
   };
   const rb = document.getElementById("resetBtn");
@@ -725,11 +774,20 @@ function studentMood(user) {
     `<h2>My Mood History</h2><p class="sub">Only you can see this page.</p>
   <div class="stats"><div class="stat"><b>${Store.streak(user.id)}</b>Day streak</div><div class="stat"><b>${total}</b>Check-ins (30 days)</div><div class="stat"><b>${top === "-" ? "-" : MOOD_EM[top] + " " + top}</b>Most common mood</div></div>
   <button class="btn ghost" id="repBtn" style="margin-top:0">📄 View weekly report</button>
+  <label class="check"><input type="checkbox" id="shareClinic" ${Store.sharesWithClinic(user.id) ? "checked" : ""}> Share my mood trend with the clinic (optional)</label><p class="muted" style="margin:0 0 10px">Only the mood label per day is shared. Your notes stay private. You can turn this off anytime.</p>
   <div class="grid2"><section><h3>Mood calendar</h3>${calendarHtml(user)}
   <h3>Last 7 days</h3><div class="bars-wrap"><div class="bars">${last7.map((x) => `<div style="height:${x.m ? score[x.m.mood] * 25 : 6}%;background:${x.m ? MOOD_COLOR[x.m.mood] : "#e3ebe7"}" title="${x.m ? x.m.mood : "No entry"}"><small>${new Date(x.d + "T00:00:00").toLocaleDateString("en", { weekday: "short" })}</small></div>`).join("")}</div></div>
   </section><section><h3>Last 30 days</h3>${MOODS.map((m) => `<div class="hbar"><span>${m.em} ${m.name}</span><div><i style="width:${total ? (counts[m.name] / total) * 100 : 0}%;background:${MOOD_COLOR[m.name]}"></i></div><b>${counts[m.name]}</b></div>`).join("")}
   <h3>History</h3><div class="card">${all.length ? all.map((m) => `<div class="list-row"><span class="em">${MOOD_EM[m.mood]}</span><div><b>${esc(m.mood)}</b> · ${fmt(m.date)}<br><span class="muted">${m.notes ? esc(m.notes) : "No note"}</span></div></div>`).join("") : '<p class="muted">No mood entries yet. Save one on the Home tab.</p>'}</div></section></div>`,
   );
+  document.getElementById("shareClinic").onchange = (e) => {
+    Store.setShareClinic(user.id, e.target.checked);
+    toast(
+      e.target.checked
+        ? "Sharing with the clinic is ON"
+        : "Sharing with the clinic is OFF",
+    );
+  };
   document.getElementById("repBtn").onclick = () => {
     showReport = true;
     render();
@@ -787,6 +845,7 @@ function studentConcerns(user) {
       user.id,
       msg,
       document.getElementById("anon").checked,
+      CRISIS.some((w) => msg.toLowerCase().includes(w)),
     );
     codeResult = undefined;
     toast("Concern submitted. Clinic personnel will review it.");
@@ -960,10 +1019,14 @@ function studentVisits(user) {
     `<h2>Clinic Appointments</h2><p class="sub">Request a time to talk with clinic personnel.</p>
   <div class="grid2"><section>
     <label for="apDate">Preferred date</label><input type="date" id="apDate" min="${Store.today()}">
-    <label for="apSlot">Preferred time</label><select id="apSlot">${SLOTS.map((s) => `<option>${s}</option>`).join("")}</select>
+    <label for="apSlot">Preferred time</label><select id="apSlot">${
+      Store.settings()
+        .slots.map((s) => `<option>${s}</option>`)
+        .join("") || '<option value="">No slots available</option>'
+    }</select>
     <label for="apReason">Reason (short)</label><textarea id="apReason" style="min-height:90px" placeholder="What would you like to talk about?"></textarea>
     <button class="btn" id="apSend">Request Appointment</button>
-    <p class="muted" style="margin-top:12px">Clinic hours: Monday to Friday. The clinic will approve, decline or suggest another time.</p>
+    <p class="muted" style="margin-top:12px">Clinic hours: ${esc(Store.settings().clinicHours)}. The clinic will approve, decline or suggest another time.</p>
   </section><section><h3>My requests</h3>
   ${
     mine.length
@@ -986,6 +1049,14 @@ function studentVisits(user) {
       r = document.getElementById("apReason").value.trim();
     if (!d) return toast("Please choose a date");
     if (d < Store.today()) return toast("Please choose today or a future date");
+    if (!Store.settings().days.includes(new Date(d + "T00:00:00").getDay()))
+      return toast(
+        "The clinic is closed that day. Open days: " +
+          Store.settings()
+            .days.map((x) => DOW[x])
+            .join(", "),
+      );
+    if (!s) return toast("No time slots are available right now");
     if (r.length < 3) return toast("Please add a short reason");
     Store.addAppointment(user.id, d, s, r);
     toast("Appointment requested. Wait for the clinic to respond.");
@@ -1331,6 +1402,11 @@ function bindNotifs(user) {
             ? n.dataset.go
             : "concerns";
           render();
+        } else if (user.role === "admin") {
+          adminTab = ["users", "reports"].includes(n.dataset.go)
+            ? n.dataset.go
+            : "dashboard";
+          render();
         } else go(n.dataset.go);
       }),
   );
@@ -1344,13 +1420,16 @@ function studentNotifs(user) {
 function clinicShell(user, body) {
   const tabs = [
     ["concerns", "💬 Concerns"],
+    ["students", "👥 Students"],
     ["appointments", "📅 Appointments"],
+    ["report", "📄 Report"],
+    ["avail", "🕘 Availability"],
     ["announcements", "📢 Announcements"],
     ["notifs", "🔔 Notifications"],
   ];
   $app.innerHTML =
     header(user) +
-    `<main class="clinic"><div class="content wide"><div class="filters ctabs">${tabs.map((t) => `<button class="${clinicTab === t[0] ? "active" : ""}" data-ct="${t[0]}">${t[1]}</button>`).join("")}</div>${body}</div></main>`;
+    `<main class="clinic"><div class="content wide"><div class="filters ctabs noprint">${tabs.map((t) => `<button class="${clinicTab === t[0] ? "active" : ""}" data-ct="${t[0]}">${t[1]}</button>`).join("")}</div>${body}</div></main>`;
   document.querySelectorAll("[data-ct]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -1362,7 +1441,16 @@ function clinicShell(user, body) {
 }
 function clinicConcerns(user) {
   const all = Store.concerns();
-  let list = filter === "All" ? all : all.filter((c) => c.status === filter);
+  let list =
+    filter === "All"
+      ? all.slice()
+      : filter === "Urgent"
+        ? all.filter((c) => c.priority === "Urgent")
+        : all.filter((c) => c.status === filter);
+  list.sort(
+    (a, b) =>
+      (b.priority === "Urgent") - (a.priority === "Urgent") || b.id - a.id,
+  );
   if (query)
     list = list.filter((c) =>
       (c.message + " " + c.code).toLowerCase().includes(query.toLowerCase()),
@@ -1373,10 +1461,10 @@ function clinicConcerns(user) {
   clinicShell(
     user,
     `<h2>Submitted Concerns</h2><p class="sub">Review concerns, reply, and update their status. Anonymous concerns do not show student identity.</p>
-  <div class="stats"><div class="stat"><b>${all.length}</b>Total</div><div class="stat"><b>${cnt("New")}</b>New</div><div class="stat"><b>${cnt("Reviewed")}</b>Reviewed</div><div class="stat"><b>${cnt("Needs Follow-up")}</b>Needs follow-up</div></div>
+  <div class="stats"><div class="stat"><b>${all.length}</b>Total</div><div class="stat"><b>${cnt("New")}</b>New</div><div class="stat"><b>${cnt("Reviewed")}</b>Reviewed</div><div class="stat"><b>${cnt("Needs Follow-up")}</b>Needs follow-up</div><div class="stat"><b>${all.filter((c) => c.priority === "Urgent").length}</b>Urgent</div></div>
   <div class="card"><b>📊 Student mood overview (last 7 days)</b> <span class="muted">Totals only, no student names</span>
   ${MOODS.map((m) => `<div class="hbar"><span>${m.em} ${m.name}</span><div><i style="width:${ovTotal ? (ov[m.name] / ovTotal) * 100 : 0}%;background:${MOOD_COLOR[m.name]}"></i></div><b>${ov[m.name]}</b></div>`).join("")}</div>
-  <div class="toolbar"><div class="filters">${["All", "New", "Reviewed", "Needs Follow-up"].map((f) => `<button class="${filter === f ? "active" : ""}" data-f="${f}">${f}</button>`).join("")}</div>
+  <div class="toolbar"><div class="filters">${["All", "Urgent", "New", "Reviewed", "Needs Follow-up"].map((f) => `<button class="${filter === f ? "active" : ""}" data-f="${f}">${f}</button>`).join("")}</div>
   <input type="text" id="search" placeholder="Search concerns or code..." value="${esc(query)}"></div>
   <table class="resp"><thead><tr><th>Code</th><th>Date</th><th>From</th><th>Concern and reply</th><th>Status</th><th>Update</th></tr></thead><tbody>
   ${
@@ -1384,11 +1472,12 @@ function clinicConcerns(user) {
       .map(
         (
           c,
-        ) => `<tr><td data-l="Code">${esc(c.code)}</td><td data-l="Date">${fmt(c.date)}</td><td data-l="From">${c.studentId ? esc(Store.studentName(c.studentId)) + '<br><span class="muted">' + esc(c.studentId) + "</span>" : "<i>Anonymous</i>"}</td>
+        ) => `<tr class="${c.priority === "Urgent" ? "urgent" : ""}"><td data-l="Code">${c.priority === "Urgent" ? "🚨 " : ""}${esc(c.code)}</td><td data-l="Date">${fmt(c.date)}</td><td data-l="From">${c.studentId ? esc(Store.studentName(c.studentId)) + '<br><span class="muted">' + esc(c.studentId) + "</span>" : "<i>Anonymous</i>"}</td>
   <td data-l="Concern">${esc(c.message)}${c.response ? `<div class="reply"><b>Your reply:</b> ${esc(c.response)}</div>` : ""}
-    <details><summary>${c.response ? "Edit reply" : "Reply"}</summary><textarea id="rp${c.id}" style="min-height:70px">${esc(c.response)}</textarea><button class="btn small" data-reply="${c.id}" style="margin-top:6px">Send reply</button></details></td>
+    <details><summary>${c.response ? "Edit reply" : "Reply"}</summary><select data-tpl="${c.id}"><option value="">Quick reply template...</option>${TEMPLATES.map((t, i) => `<option value="${i}">${esc(t[0])}</option>`).join("")}</select><textarea id="rp${c.id}" style="min-height:70px">${esc(c.response)}</textarea><button class="btn small" data-reply="${c.id}" style="margin-top:6px">Send reply</button></details>
+    <details><summary>🔒 Private note (clinic only)</summary><textarea id="nt${c.id}" style="min-height:60px" placeholder="Only clinic staff can see this.">${esc(c.notes || "")}</textarea><button class="btn small ghost" data-note="${c.id}" style="margin-top:6px">Save note</button></details></td>
   <td data-l="Status">${statusPill(c.status)}</td>
-  <td data-l="Update"><select data-id="${c.id}">${["New", "Reviewed", "Needs Follow-up"].map((s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`).join("")}</select></td></tr>`,
+  <td data-l="Update"><select data-pr="${c.id}" aria-label="Priority">${["Normal", "Urgent"].map((x) => `<option ${x === (c.priority || "Normal") ? "selected" : ""}>${x}</option>`).join("")}</select><select data-id="${c.id}">${["New", "Reviewed", "Needs Follow-up"].map((s) => `<option ${s === c.status ? "selected" : ""}>${s}</option>`).join("")}</select></td></tr>`,
       )
       .join("") ||
     '<tr><td colspan="6" class="muted">No concerns found.</td></tr>'
@@ -1401,6 +1490,32 @@ function clinicConcerns(user) {
       (b.onclick = () => {
         filter = b.dataset.f;
         render();
+      }),
+  );
+  document.querySelectorAll("select[data-pr]").forEach(
+    (s) =>
+      (s.onchange = () => {
+        Store.setPriority(+s.dataset.pr, s.value);
+        toast("Priority: " + s.value);
+        render();
+      }),
+  );
+  document.querySelectorAll("select[data-tpl]").forEach(
+    (s) =>
+      (s.onchange = () => {
+        if (s.value === "") return;
+        document.getElementById("rp" + s.dataset.tpl).value =
+          TEMPLATES[+s.value][1];
+      }),
+  );
+  document.querySelectorAll("[data-note]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        Store.setNote(
+          +b.dataset.note,
+          document.getElementById("nt" + b.dataset.note).value.trim(),
+        );
+        toast("Private note saved");
       }),
   );
   document.querySelectorAll("select[data-id]").forEach(
@@ -1434,13 +1549,34 @@ function clinicConcerns(user) {
 }
 function clinicAppointments(user) {
   const all = Store.allAppointments();
-  const list =
+  let list =
     apFilter === "All" ? all : all.filter((a) => a.status === apFilter);
+  if (apDay) list = list.filter((a) => a.date === apDay);
   const cnt = (s) => all.filter((a) => a.status === s).length;
+  const S = Store.settings(),
+    dayN = {};
+  all.forEach((a) => {
+    if (a.status !== "Declined" && a.status !== "Cancelled")
+      dayN[a.date] = (dayN[a.date] || 0) + 1;
+  });
+  const sd = new Date(apY, apM, 1).getDay(),
+    nd = new Date(apY, apM + 1, 0).getDate();
+  let cells = "";
+  for (let i = 0; i < sd; i++) cells += '<div class="cal-cell empty"></div>';
+  for (let d = 1; d <= nd; d++) {
+    const ds = apY + "-" + p2(apM + 1) + "-" + p2(d),
+      open = S.days.includes(new Date(apY, apM, d).getDay()),
+      n = dayN[ds] || 0;
+    cells += `<button class="cal-cell ${ds === Store.today() ? "today" : ""} ${apDay === ds ? "sel" : ""} ${open ? "" : "closed"}" data-ad="${ds}"><b>${d}</b>${n ? `<span class="dot">${n}</span>` : ""}</button>`;
+  }
+  const calHtml = `<div class="card"><div class="cal-head"><button class="btn small ghost" id="apPrev" aria-label="Previous month">‹</button><b>${new Date(apY, apM, 1).toLocaleDateString("en", { month: "long", year: "numeric" })}</b><button class="btn small ghost" id="apNext" aria-label="Next month">›</button></div>
+  <div class="cal"><div class="dow">S</div><div class="dow">M</div><div class="dow">T</div><div class="dow">W</div><div class="dow">T</div><div class="dow">F</div><div class="dow">S</div>${cells}</div>
+  <p class="muted" style="margin:6px 0 0">Numbers show active requests. Grey days are closed. ${apDay ? `Showing ${fmt(apDay)} <button class="btn small ghost" id="apClear">Show all days</button>` : "Tap a day to filter the list."}</p></div>`;
   clinicShell(
     user,
     `<h2>Appointment Requests</h2><p class="sub">Approve, decline or suggest another time. Students are notified.</p>
   <div class="stats"><div class="stat"><b>${all.length}</b>Total</div><div class="stat"><b>${cnt("Pending")}</b>Pending</div><div class="stat"><b>${cnt("Approved") + cnt("Rescheduled")}</b>Confirmed</div></div>
+  ${calHtml}
   <div class="filters">${["All", "Pending", "Approved", "Rescheduled", "Declined", "Cancelled"].map((f) => `<button class="${apFilter === f ? "active" : ""}" data-af="${f}">${f}</button>`).join("")}</div>
   <table class="resp"><thead><tr><th>Student</th><th>Date and time</th><th>Reason</th><th>Status</th><th>Actions</th></tr></thead><tbody>
   ${
@@ -1454,7 +1590,7 @@ function clinicAppointments(user) {
       ? '<span class="muted">Cancelled by student</span>'
       : `<input type="text" id="an${a.id}" placeholder="Note to student (optional)" value="${esc(a.note)}">
     <div class="row" style="flex-wrap:wrap"><button class="btn small" data-ap="${a.id}" data-act="Approved">Approve</button><button class="btn small danger" data-ap="${a.id}" data-act="Declined">Decline</button></div>
-    <details><summary>Reschedule</summary><input type="date" id="rd${a.id}" min="${Store.today()}" value="${a.date}"><select id="rs${a.id}">${SLOTS.map((s) => `<option ${s === a.slot ? "selected" : ""}>${s}</option>`).join("")}</select><button class="btn small" data-rs="${a.id}" style="margin-top:6px">Save new time</button></details>`
+    <details><summary>Reschedule</summary><input type="date" id="rd${a.id}" min="${Store.today()}" value="${a.date}"><select id="rs${a.id}">${ALL_SLOTS.map((s) => `<option ${s === a.slot ? "selected" : ""}>${s}</option>`).join("")}</select><button class="btn small" data-rs="${a.id}" style="margin-top:6px">Save new time</button></details>`
   }</td></tr>`,
       )
       .join("") ||
@@ -1462,6 +1598,33 @@ function clinicAppointments(user) {
   }
   </tbody></table>`,
   );
+  const shiftA = (d) => {
+    apM += d;
+    if (apM < 0) {
+      apM = 11;
+      apY--;
+    }
+    if (apM > 11) {
+      apM = 0;
+      apY++;
+    }
+    render();
+  };
+  document.getElementById("apPrev").onclick = () => shiftA(-1);
+  document.getElementById("apNext").onclick = () => shiftA(1);
+  document.querySelectorAll("[data-ad]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        apDay = apDay === b.dataset.ad ? null : b.dataset.ad;
+        render();
+      }),
+  );
+  const ac = document.getElementById("apClear");
+  if (ac)
+    ac.onclick = () => {
+      apDay = null;
+      render();
+    };
   document.querySelectorAll("[data-af]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -1527,6 +1690,80 @@ function clinicAnnouncements(user) {
       }),
   );
 }
+function trendRow(id) {
+  return `<div class="trend">${Store.trend(id, 14)
+    .map(
+      (t) =>
+        `<i title="${fmt(t.d)}: ${t.mood || "no check-in"}" style="background:${t.mood ? MOOD_COLOR[t.mood] : "#e3ebe7"}"></i>`,
+    )
+    .join("")}</div>`;
+}
+function clinicStudents(user) {
+  const list = Store.sharedStudents();
+  clinicShell(
+    user,
+    `<h2>Students Who Shared Their Mood</h2><p class="sub">Only students who turned on sharing appear here. You see the daily mood label only, never notes or chats.</p>
+  <div class="card"><b>Legend</b><div class="legend">${MOODS.map((m) => `<span><i style="background:${MOOD_COLOR[m.name]}"></i>${m.name}</span>`).join("")}<span><i style="background:#e3ebe7"></i>No check-in</span></div></div>
+  <table class="resp"><thead><tr><th>Student</th><th>Last 14 days (oldest to newest)</th><th>Flag</th></tr></thead><tbody>
+  ${list.map((u) => `<tr><td data-l="Student">${esc(u.name)}<br><span class="muted">${esc(u.id)}</span></td><td data-l="Trend">${trendRow(u.id)}</td><td data-l="Flag">${Store.isLow(u.id) ? '<span class="pill fu">💛 Sad or Stressed 3 days</span>' : '<span class="muted">-</span>'}</td></tr>`).join("") || '<tr><td colspan="3" class="muted">No students are sharing right now.</td></tr>'}</tbody></table>
+  <p class="muted" style="margin-top:14px">A flag is a reminder to check in kindly. It is not a diagnosis.</p>`,
+  );
+}
+function clinicReport(user) {
+  const from = rFrom || Store.today(-29),
+    to = rTo || Store.today();
+  const inR = (d) => d >= from && d <= to;
+  const cs = Store.concerns().filter((c) => inR(c.date)),
+    as = Store.allAppointments().filter((a) => inR(a.date));
+  const ex = Store.exportData().moods.filter((m) => inR(m.date)),
+    cnt = {};
+  MOODS.forEach((m) => (cnt[m.name] = 0));
+  ex.forEach((m) => cnt[m.mood]++);
+  const tot = ex.length;
+  clinicShell(
+    user,
+    `<div class="noprint"><h2>Clinic Summary Report</h2><p class="sub">Choose a date range, then print or save as PDF. No concern text or student names for anonymous items.</p>
+  <div class="grid2"><div><label for="rf">From</label><input type="date" id="rf" value="${from}"></div><div><label for="rt2">To</label><input type="date" id="rt2" value="${to}"></div></div>
+  <button class="btn" id="rApply">Update report</button><button class="btn ghost" id="rPrint">🖨️ Print / Save as PDF</button></div>
+  <div class="report"><h2>${esc(Store.settings().appName)} · Clinic Report</h2><p class="muted">${esc(Store.settings().school)} · ${fmt(from)} to ${fmt(to)} · Prepared by ${esc(user.name)}</p>
+  <div class="stats"><div class="stat"><b>${cs.length}</b>Concerns</div><div class="stat"><b>${cs.filter((c) => c.priority === "Urgent").length}</b>Urgent</div><div class="stat"><b>${cs.filter((c) => c.response).length}</b>Replied</div><div class="stat"><b>${as.length}</b>Appointments</div><div class="stat"><b>${tot}</b>Mood check-ins</div></div>
+  <h3>Mood overview</h3>${MOODS.map((m) => `<div class="hbar"><span>${m.em} ${m.name}</span><div><i style="width:${tot ? (cnt[m.name] / tot) * 100 : 0}%;background:${MOOD_COLOR[m.name]}"></i></div><b>${cnt[m.name]}</b></div>`).join("")}
+  <h3>Concerns</h3><table class="resp"><thead><tr><th>Code</th><th>Date</th><th>Priority</th><th>Status</th><th>Replied</th></tr></thead><tbody>${cs.map((c) => `<tr><td data-l="Code">${esc(c.code)}</td><td data-l="Date">${fmt(c.date)}</td><td data-l="Priority">${esc(c.priority || "Normal")}</td><td data-l="Status">${esc(c.status)}</td><td data-l="Replied">${c.response ? "Yes" : "No"}</td></tr>`).join("") || '<tr><td colspan="5" class="muted">None in this range.</td></tr>'}</tbody></table>
+  <h3>Appointments</h3><table class="resp"><thead><tr><th>Date</th><th>Time</th><th>Status</th></tr></thead><tbody>${as.map((a) => `<tr><td data-l="Date">${fmt(a.date)}</td><td data-l="Time">${esc(a.slot)}</td><td data-l="Status">${esc(a.status)}</td></tr>`).join("") || '<tr><td colspan="3" class="muted">None in this range.</td></tr>'}</tbody></table>
+  <p class="muted">Sample data only. This report does not diagnose any condition.</p></div>`,
+  );
+  document.getElementById("rApply").onclick = () => {
+    const f = document.getElementById("rf").value,
+      t = document.getElementById("rt2").value;
+    if (!f || !t || f > t) return toast("Please choose a valid date range");
+    rFrom = f;
+    rTo = t;
+    render();
+  };
+  document.getElementById("rPrint").onclick = () => window.print();
+}
+function clinicAvail(user) {
+  const S = Store.settings();
+  clinicShell(
+    user,
+    `<h2>Availability</h2><p class="sub">Set the days and time slots students can choose when requesting a visit.</p>
+  <div class="grid2"><section><div class="card"><b>Open days</b><div class="filters">${DOW.map((d, i) => `<label class="check chip"><input type="checkbox" data-day="${i}" ${S.days.includes(i) ? "checked" : ""}> ${d}</label>`).join("")}</div></div></section>
+  <section><div class="card"><b>Time slots</b><div class="filters">${ALL_SLOTS.map((t) => `<label class="check chip"><input type="checkbox" data-slot="${t}" ${S.slots.includes(t) ? "checked" : ""}> ${t}</label>`).join("")}</div></div></section></div>
+  <button class="btn" id="avSave">Save availability</button>`,
+  );
+  document.getElementById("avSave").onclick = () => {
+    const days = [...document.querySelectorAll("[data-day]:checked")].map(
+        (x) => +x.dataset.day,
+      ),
+      slots = ALL_SLOTS.filter(
+        (t) => document.querySelector('[data-slot="' + t + '"]').checked,
+      );
+    if (!days.length || !slots.length)
+      return toast("Choose at least one day and one time slot");
+    Store.saveSettings({ days, slots });
+    toast("Availability saved");
+  };
+}
 function clinicNotifs(user) {
   clinicShell(user, notifsHtml(user));
   bindNotifs(user);
@@ -1535,6 +1772,9 @@ function renderClinic(user) {
   (
     ({
       concerns: clinicConcerns,
+      students: clinicStudents,
+      report: clinicReport,
+      avail: clinicAvail,
       appointments: clinicAppointments,
       announcements: clinicAnnouncements,
       notifs: clinicNotifs,
@@ -1542,10 +1782,413 @@ function renderClinic(user) {
   )(user);
 }
 
+/* ---------- Admin ---------- */
+function adminShell(user, body) {
+  const tabs = [
+    ["dashboard", "📊 Dashboard"],
+    ["users", "👥 Users"],
+    ["resources", "📚 Resources"],
+    ["reports", "🚩 Reports"],
+    ["settings", "⚙️ Settings"],
+    ["data", "💾 Data"],
+    ["logs", "🧾 Logs"],
+    ["notifs", "🔔 Notifications"],
+  ];
+  $app.innerHTML =
+    header(user) +
+    `<main class="clinic"><div class="content wide"><div class="filters ctabs noprint">${tabs.map((t) => `<button class="${adminTab === t[0] ? "active" : ""}" data-at="${t[0]}">${t[1]}</button>`).join("")}</div>${body}</div></main>`;
+  document.querySelectorAll("[data-at]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        adminTab = b.dataset.at;
+        if (adminTab !== "resources") editRes = null;
+        render();
+        window.scrollTo(0, 0);
+      }),
+  );
+  bindHeader(user);
+}
+function adminDashboard(user) {
+  const st = Store.stats(),
+    m30 = Object.values(st.mood30).reduce((a, b) => a + b, 0),
+    maxD = Math.max(1, ...st.daily.map((x) => x.n));
+  const bar = (label, n, total, color) =>
+    `<div class="hbar"><span>${label}</span><div><i style="width:${total ? (n / total) * 100 : 0}%;background:${color}"></i></div><b>${n}</b></div>`;
+  const wk = Store.weeks(8),
+    wmax = Math.max(1, ...wk.map((w) => Math.max(w.concerns, w.checkins))),
+    W = 320,
+    H = 130;
+  const px = (i) => 28 + (i * (W - 40)) / (wk.length - 1),
+    py = (v) => H - 22 - (v / wmax) * (H - 40);
+  const line = (k, c) =>
+    `<polyline fill="none" stroke="${c}" stroke-width="2.5" points="${wk.map((w, i) => px(i) + "," + py(w[k])).join(" ")}"/>${wk.map((w, i) => `<circle cx="${px(i)}" cy="${py(w[k])}" r="3" fill="${c}"><title>${w.label}: ${w[k]}</title></circle>`).join("")}`;
+  const chart = `<svg viewBox="0 0 ${W} ${H}" class="lchart" role="img" aria-label="Weekly check-ins and concerns"><line x1="28" y1="${H - 22}" x2="${W - 8}" y2="${H - 22}" stroke="#d9e4df"/><text x="2" y="${py(wmax) + 4}" font-size="10" fill="#5d6b66">${wmax}</text><text x="2" y="${H - 18}" font-size="10" fill="#5d6b66">0</text>${wk.map((w, i) => `<text x="${px(i)}" y="${H - 6}" font-size="9" text-anchor="middle" fill="#5d6b66">${w.label}</text>`).join("")}${line("checkins", "#2e9d5f")}${line("concerns", "#f0626b")}</svg><div class="legend"><span><i style="background:#2e9d5f"></i>Check-ins</span><span><i style="background:#f0626b"></i>Concerns</span></div>`;
+  adminShell(
+    user,
+    `<h2>Admin Dashboard</h2><p class="sub">System overview. Totals only. The administrator cannot read mood notes, buddy chats or the identity behind anonymous concerns.</p>
+  <div class="stats">
+    <div class="stat"><b>${st.students}</b>Students</div><div class="stat"><b>${st.clinic}</b>Clinic accounts</div>
+    <div class="stat"><b>${st.activeWeek}</b>Active this week</div><div class="stat"><b>${st.checkinsToday}</b>Check-ins today</div>
+    <div class="stat"><b>${st.concerns}</b>Concerns (${st.anon} anonymous)</div><div class="stat"><b>${st.cNew}</b>New concerns</div>
+    <div class="stat"><b>${st.aPend}</b>Pending appointments</div><div class="stat"><b>${st.exercises}</b>Exercises done</div>
+    <div class="stat"><b>${st.buddies}</b>Buddy links</div><div class="stat"><b>${st.reportsOpen}</b>Open reports</div></div>
+  ${st.lowMood ? `<div class="nudge care">💛 ${st.lowMood} student${st.lowMood === 1 ? " has" : "s have"} logged Sad or Stressed for 3 days in a row. Please let the clinic know so they can reach out. Names are hidden here.</div>` : ""}
+  <div class="grid2"><section>
+    <div class="card"><b>Weekly trend (last 8 weeks)</b>${chart}</div>
+    <div class="card"><b>Mood distribution (last 30 days)</b>${MOODS.map((m) => bar(m.em + " " + m.name, st.mood30[m.name], m30, MOOD_COLOR[m.name])).join("")}</div>
+    <div class="card"><b>Concerns by status</b>${bar("New", st.cNew, st.concerns, "#f5d94e")}${bar("Reviewed", st.cRev, st.concerns, "#7fc4f5")}${bar("Needs follow-up", st.cFu, st.concerns, "#f08a8a")}</div>
+    <div class="card"><b>Appointments</b>${bar("Pending", st.aPend, st.appts, "#f5d94e")}${bar("Confirmed", st.aConf, st.appts, "#7fd6a0")}${bar("Declined / Cancelled", st.aOther, st.appts, "#c9d1ce")}</div>
+  </section><section>
+    <div class="card"><b>Check-ins per day (last 14 days)</b><div class="bars-wrap"><div class="bars">${st.daily.map((x) => `<div style="height:${x.n ? Math.max(12, (x.n / maxD) * 100) : 6}%;background:${x.n ? "#2e9d5f" : "#e3ebe7"}" title="${x.n} check-in(s)"><small>${x.d.slice(8)}</small></div>`).join("")}</div></div><span class="muted">Day of the month shown below each bar</span></div>
+    <div class="card"><b>Engagement</b><div class="list-row"><span class="em">🧘</span><div>${st.exercises} wellness exercises · ${st.journals} journal entries</div></div><div class="list-row"><span class="em">💬</span><div>${st.msgs} buddy messages</div></div><div class="list-row"><span class="em">🙂</span><div>${st.checkins} mood check-ins in total</div></div></div>
+    <div class="card"><b>Recent activity</b>${st.recent.length ? st.recent.map((r) => `<div class="list-row"><div>${esc(r.t)}<br><span class="muted">${fmt(r.d)}</span></div></div>`).join("") : '<p class="muted">No activity yet.</p>'}</div>
+  </section></div>`,
+  );
+}
+function adminUsers(user) {
+  const students = Store.allUsers().filter((u) => u.role === "student"),
+    staff = Store.allUsers().filter((u) => u.role !== "student");
+  adminShell(
+    user,
+    `<h2>User Management</h2><p class="sub">Manage accounts. Deleting a student also removes all of their records.</p>
+  <h3>Students (${students.length})</h3>
+  <table class="resp"><thead><tr><th>Student ID</th><th>Name</th><th>Nickname</th><th>Registered</th><th>Check-ins</th><th>Last check-in</th><th>Concerns</th><th>Account</th><th>Actions</th></tr></thead><tbody>
+  ${
+    students
+      .map((u) => {
+        const x = Store.userStats(u.id);
+        return `<tr><td data-l="ID">${esc(u.id)}</td><td data-l="Name">${esc(u.name)}</td><td data-l="Nickname">@${esc(u.nickname)}</td><td data-l="Registered">${u.created ? fmt(u.created) : "-"}</td><td data-l="Check-ins">${x.checkins}</td><td data-l="Last">${x.last ? fmt(x.last) : "-"}</td><td data-l="Concerns">${x.concerns}</td><td data-l="Account"><span class="pill ${u.active === false ? "fu" : "ok"}">${u.active === false ? "Off" : "Active"}</span></td>
+  <td data-l="Actions"><div class="row" style="flex-wrap:wrap"><button class="btn small ghost" data-act="${esc(u.id)}">${u.active === false ? "Turn on" : "Turn off"}</button><button class="btn small ghost" data-reset="${esc(u.id)}">Reset password</button><button class="btn small danger" data-del="${esc(u.id)}">Delete</button></div></td></tr>`;
+      })
+      .join("") || '<tr><td colspan="9" class="muted">No students.</td></tr>'
+  }</tbody></table>
+  <h3>Clinic and admin accounts</h3>
+  <table class="resp"><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Account</th></tr></thead><tbody>${staff.map((u) => `<tr><td data-l="Username">${esc(u.id)}</td><td data-l="Name">${esc(u.name)}</td><td data-l="Role">${u.role === "admin" ? "Administrator" : "Clinic personnel"}</td><td data-l="Account">${u.role === "admin" ? '<span class="muted">Always on</span>' : `<span class="pill ${u.active === false ? "fu" : "ok"}">${u.active === false ? "Off" : "Active"}</span> <button class="btn small ghost" data-act="${esc(u.id)}">${u.active === false ? "Turn on" : "Turn off"}</button> <button class="btn small ghost" data-reset="${esc(u.id)}">Reset password</button> <button class="btn small danger" data-delc="${esc(u.id)}">Delete</button>`}</td></tr>`).join("")}</tbody></table>
+  <div class="card"><b>➕ Add clinic account</b><div class="grid2"><div><label for="cn">Full name</label><input type="text" id="cn"><label for="cu">Username</label><input type="text" id="cu"></div><div><label for="cp">Password (min 6)</label><input type="password" id="cp"><button class="btn" id="cAdd">Create clinic account</button></div></div><div class="err" id="cErr"></div></div>`,
+  );
+  document.querySelectorAll("[data-act]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const u = Store.allUsers().find((x) => x.id === b.dataset.act);
+        Store.setActive(u.id, u.active === false);
+        toast(u.active === false ? "Account turned on" : "Account turned off");
+        render();
+      }),
+  );
+  document.querySelectorAll("[data-delc]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        if (confirm("Delete clinic account " + b.dataset.delc + "?")) {
+          Store.deleteUser(b.dataset.delc);
+          toast("Clinic account deleted");
+          render();
+        }
+      }),
+  );
+  document.querySelectorAll("[data-reset]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const pw = prompt(
+          "Enter a new password for " +
+            b.dataset.reset +
+            " (at least 6 characters):",
+        );
+        if (pw === null) return;
+        if (pw.length < 6)
+          return toast("Password must be at least 6 characters");
+        Store.resetPassword(b.dataset.reset, pw);
+        toast("Password reset");
+      }),
+  );
+  document.querySelectorAll("[data-del]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        if (
+          confirm(
+            "Delete student " +
+              b.dataset.del +
+              " and ALL of their records? This cannot be undone.",
+          )
+        ) {
+          Store.deleteUser(b.dataset.del);
+          toast("Student deleted");
+          render();
+        }
+      }),
+  );
+  document.getElementById("cAdd").onclick = () => {
+    const n = document.getElementById("cn").value.trim(),
+      u = document.getElementById("cu").value,
+      pw = document.getElementById("cp").value,
+      err = document.getElementById("cErr");
+    if (!n || !u)
+      return (err.textContent = "Please enter a name and a username.");
+    if (pw.length < 6)
+      return (err.textContent = "Password must be at least 6 characters.");
+    const m = Store.addClinic(u, n, pw);
+    if (m) return (err.textContent = m);
+    toast("Clinic account created");
+    render();
+  };
+}
+function adminResources(user) {
+  const res = Store.resources(),
+    cur = editRes ? res.find((r) => r.id === editRes) : null;
+  const core = (r) => r.id === 2 || r.type === "Hotline";
+  adminShell(
+    user,
+    `<h2>Wellness Resources</h2><p class="sub">Add or edit the tips, activities, information and the hotline number that students see on their Help tab.</p>
+  <div class="grid2"><section><div class="card"><b>${cur ? "✏️ Edit resource" : "➕ Add resource"}</b>
+    <label for="rt">Title</label><input type="text" id="rt" maxlength="60" value="${cur ? esc(cur.title) : ""}">
+    <label for="ry">Type</label><select id="ry">${["Tip", "Activity", "Information", "Hotline"].map((t) => `<option ${cur && cur.type === t ? "selected" : ""} ${cur && cur.type === "Hotline" && t !== "Hotline" ? "disabled" : ""}>${t}</option>`).join("")}</select>
+    <label for="rd">Description (one point per line)</label><textarea id="rd" style="min-height:120px">${cur ? esc(cur.description) : ""}</textarea>
+    <label for="rc">Contact number (for hotline only)</label><input type="text" id="rc" value="${cur ? esc(cur.contact || "") : ""}">
+    <button class="btn" id="rSave">${cur ? "Save changes" : "Add resource"}</button>${cur ? '<button class="btn ghost" id="rCancel">Cancel edit</button>' : ""}<div class="err" id="rErr"></div></div></section>
+  <section><h3>Current resources (${res.length})</h3>${res
+    .map(
+      (
+        r,
+      ) => `<div class="card"><b>${esc(r.title)}</b> <span class="pill rev">${esc(r.type)}</span>${r.contact ? `<br>📞 ${esc(r.contact)}` : ""}<br><span class="muted">${esc(r.description).slice(0, 90)}${r.description.length > 90 ? "..." : ""}</span>
+  <div class="row"><button class="btn small ghost" data-re="${r.id}">Edit</button>${core(r) ? '<span class="muted" style="align-self:center">Core item (cannot be deleted)</span>' : `<button class="btn small danger" data-rd="${r.id}">Delete</button>`}</div></div>`,
+    )
+    .join("")}</section></div>`,
+  );
+  document.querySelectorAll("[data-re]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        editRes = +b.dataset.re;
+        render();
+        window.scrollTo(0, 0);
+      }),
+  );
+  document.querySelectorAll("[data-rd]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        if (confirm("Delete this resource?")) {
+          Store.deleteResource(+b.dataset.rd);
+          if (editRes === +b.dataset.rd) editRes = null;
+          toast("Resource deleted");
+          render();
+        }
+      }),
+  );
+  const rc = document.getElementById("rCancel");
+  if (rc)
+    rc.onclick = () => {
+      editRes = null;
+      render();
+    };
+  document.getElementById("rSave").onclick = () => {
+    const title = document.getElementById("rt").value.trim(),
+      type = document.getElementById("ry").value,
+      description = document.getElementById("rd").value.trim(),
+      contact = document.getElementById("rc").value.trim(),
+      err = document.getElementById("rErr");
+    if (!title || !description)
+      return (err.textContent = "Please enter a title and a description.");
+    if (type === "Hotline" && !/^[0-9+\-() ]{5,20}$/.test(contact))
+      return (err.textContent = "Please enter a valid hotline number.");
+    Store.saveResource(editRes, {
+      title,
+      type,
+      description,
+      contact: type === "Hotline" ? contact : "",
+    });
+    toast(editRes ? "Resource updated" : "Resource added");
+    editRes = null;
+    render();
+  };
+}
+function adminReports(user) {
+  const list = Store.reportsList();
+  adminShell(
+    user,
+    `<h2>Buddy Chat Reports</h2><p class="sub">Students can report a chat. You see only who reported whom, never the messages.</p>
+  <table class="resp"><thead><tr><th>Date</th><th>Reported by</th><th>Reported student</th><th>Status</th><th>Actions</th></tr></thead><tbody>
+  ${
+    list
+      .map(
+        (
+          r,
+        ) => `<tr><td data-l="Date">${fmt(r.date)}</td><td data-l="By">@${esc(Store.nick(r.reporter))}</td><td data-l="Reported">@${esc(Store.nick(r.reported))}</td><td data-l="Status"><span class="pill ${r.status === "Open" ? "new" : "ok"}">${r.status}</span></td>
+  <td data-l="Actions"><div class="row" style="flex-wrap:wrap"><button class="btn small ghost" data-warn="${esc(r.reported)}">Send reminder</button><button class="btn small ghost" data-unlink="${r.id}">Remove buddy link</button>${r.status === "Open" ? `<button class="btn small" data-res="${r.id}">Mark resolved</button>` : ""}</div></td></tr>`,
+      )
+      .join("") || '<tr><td colspan="5" class="muted">No reports. 🎉</td></tr>'
+  }</tbody></table>`,
+  );
+  document.querySelectorAll("[data-warn]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        Store.warnUser(b.dataset.warn);
+        toast("Reminder sent to the student");
+      }),
+  );
+  document.querySelectorAll("[data-unlink]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        const r = Store.reportsList().find((x) => x.id === +b.dataset.unlink);
+        if (confirm("Remove the buddy link and delete their chat?")) {
+          Store.removeLink(r.reporter, r.reported);
+          toast("Buddy link removed");
+        }
+      }),
+  );
+  document.querySelectorAll("[data-res]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        Store.resolveReport(+b.dataset.res);
+        toast("Marked as resolved");
+        render();
+      }),
+  );
+}
+function adminSettings(user) {
+  const S = Store.settings();
+  adminShell(
+    user,
+    `<h2>System Settings</h2><p class="sub">Change the names shown across the app.</p>
+  <div class="card"><label for="sn">App name</label><input type="text" id="sn" maxlength="50" value="${esc(S.appName)}"><label for="ss">School / campus</label><input type="text" id="ss" maxlength="60" value="${esc(S.school)}"><label for="sh">Clinic hours (text shown to students)</label><input type="text" id="sh" maxlength="60" value="${esc(S.clinicHours)}"><button class="btn" id="sSave">Save settings</button><div class="err" id="sErr"></div></div>
+  <p class="muted">Open days and time slots are set by the clinic on its Availability tab.</p>`,
+  );
+  document.getElementById("sSave").onclick = () => {
+    const a = document.getElementById("sn").value.trim(),
+      b = document.getElementById("ss").value.trim(),
+      c = document.getElementById("sh").value.trim();
+    if (!a || !b || !c)
+      return (document.getElementById("sErr").textContent =
+        "Please fill in all fields.");
+    Store.saveSettings({ appName: a, school: b, clinicHours: c });
+    toast("Settings saved");
+    render();
+  };
+}
+function download(name, text, type) {
+  const url = URL.createObjectURL(new Blob([text], { type })),
+    a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+function toCsv(rows) {
+  if (!rows.length) return "";
+  const keys = Object.keys(rows[0]),
+    q = (v) => '"' + String(v === undefined ? "" : v).replace(/"/g, '""') + '"';
+  return (
+    "\ufeff" +
+    [keys.join(",")]
+      .concat(rows.map((r) => keys.map((k) => q(r[k])).join(",")))
+      .join("\r\n")
+  );
+}
+function adminData(user) {
+  const names = [
+    ["users", "Users"],
+    ["concerns", "Concerns (no message text)"],
+    ["appointments", "Appointments"],
+    ["moods", "Mood check-ins (no notes)"],
+    ["exercises", "Exercises"],
+    ["resources", "Resources"],
+  ];
+  adminShell(
+    user,
+    `<h2>Data Tools</h2><p class="sub">Export tables for reports, or back up and restore everything. Exports leave out private text.</p>
+  <div class="card"><b>📤 Export CSV</b><div class="row" style="flex-wrap:wrap">${names.map((n) => `<button class="btn small ghost" data-csv="${n[0]}">${n[1]}</button>`).join("")}</div></div>
+  <div class="card"><b>💾 Backup</b><p class="muted">Downloads one JSON file with all prototype data. Use it to move the demo to another device.</p><button class="btn" id="bk">Download backup</button></div>
+  <div class="card"><b>♻️ Restore</b><p class="muted">Replaces the current data with a backup file. You stay logged in.</p><input type="file" id="rsFile" accept=".json,application/json"><div class="err" id="rsErr"></div></div>`,
+  );
+  document.querySelectorAll("[data-csv]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        download(
+          "mhwa_" + b.dataset.csv + "_" + Store.today() + ".csv",
+          toCsv(Store.exportData()[b.dataset.csv]),
+          "text/csv;charset=utf-8",
+        );
+        toast("CSV downloaded");
+      }),
+  );
+  document.getElementById("bk").onclick = () => {
+    download(
+      "mhwa_backup_" + Store.today() + ".json",
+      Store.backup(),
+      "application/json",
+    );
+    toast("Backup downloaded");
+  };
+  document.getElementById("rsFile").onchange = (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    const r = new FileReader();
+    r.onload = () => {
+      if (!confirm("Replace ALL current data with this backup?")) {
+        e.target.value = "";
+        return;
+      }
+      const m = Store.restore(String(r.result));
+      if (m) return (document.getElementById("rsErr").textContent = m);
+      toast("Data restored");
+      render();
+    };
+    r.readAsText(f);
+  };
+}
+function adminLogs(user) {
+  const all = Store.logs(),
+    list =
+      logFilter === "All"
+        ? all
+        : all.filter((l) => l.role === logFilter.toLowerCase());
+  adminShell(
+    user,
+    `<h2>Activity Log</h2><p class="sub">Actions by clinic staff and administrators. Student private content is never logged.</p>
+  <div class="filters">${["All", "Admin", "Clinic"].map((f) => `<button class="${logFilter === f ? "active" : ""}" data-lf="${f}">${f}</button>`).join("")}</div>
+  <table class="resp"><thead><tr><th>Time</th><th>Who</th><th>Action</th></tr></thead><tbody>${
+    list
+      .slice(0, 150)
+      .map(
+        (l) =>
+          `<tr><td data-l="Time">${new Date(l.time).toLocaleString("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</td><td data-l="Who">${esc(l.actor)} <span class="muted">(${esc(l.role)})</span></td><td data-l="Action">${esc(l.text)}</td></tr>`,
+      )
+      .join("") ||
+    '<tr><td colspan="3" class="muted">No activity yet.</td></tr>'
+  }</tbody></table>`,
+  );
+  document.querySelectorAll("[data-lf]").forEach(
+    (b) =>
+      (b.onclick = () => {
+        logFilter = b.dataset.lf;
+        render();
+      }),
+  );
+}
+function adminNotifs(user) {
+  adminShell(user, notifsHtml(user));
+  bindNotifs(user);
+}
+function renderAdmin(user) {
+  (
+    ({
+      dashboard: adminDashboard,
+      users: adminUsers,
+      resources: adminResources,
+      reports: adminReports,
+      settings: adminSettings,
+      data: adminData,
+      logs: adminLogs,
+      notifs: adminNotifs,
+    })[adminTab] || adminDashboard
+  )(user);
+}
+
 /* ---------- Router ---------- */
 function render() {
   const u = Store.session();
   if (!u) return renderLogin();
+  HOTLINE = Store.hotline();
+  if (u.role === "admin") return renderAdmin(u);
   if (u.role === "clinic") return renderClinic(u);
   (
     ({

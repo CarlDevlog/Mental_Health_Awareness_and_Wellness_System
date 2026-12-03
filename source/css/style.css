@@ -30,7 +30,7 @@ body {
 }
 #app {
   min-height: 100vh;
-  background: linear-gradient(to top, white, rgb(0, 147, 123));
+  background: #fff;
   display: flex;
   flex-direction: column;
 }
@@ -986,4 +986,76 @@ td select {
 }
 .excard .btn.small {
   margin-top: 4px;
+}
+/* v7 additions */
+tr.urgent {
+  background: #fff0f0;
+}
+tr.urgent td:first-child {
+  border-left: 4px solid var(--red-strong);
+}
+table.resp td select {
+  margin-bottom: 6px;
+}
+.trend {
+  display: flex;
+  gap: 3px;
+}
+.trend i {
+  width: 16px;
+  height: 22px;
+  border-radius: 4px;
+  display: block;
+}
+.cal-cell.closed {
+  background: #eef1f0;
+  color: #9aa7a2;
+}
+.cal-cell .dot {
+  background: var(--green-600);
+  color: #fff;
+  border-radius: 10px;
+  font-size: 11px;
+  padding: 1px 6px;
+  margin-top: 2px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 6px 4px 0;
+  font-weight: 500;
+}
+.lchart {
+  width: 100%;
+  max-width: 520px;
+  height: auto;
+  display: block;
+}
+details select {
+  margin: 6px 0;
+}
+@media print {
+  .ctabs,
+  .noprint {
+    display: none !important;
+  }
+  .report .stats {
+    display: flex;
+  }
+  .report table.resp thead {
+    display: table-header-group;
+  }
+  .report table.resp tr {
+    display: table-row;
+    border: 0;
+  }
+  .report table.resp td {
+    display: table-cell;
+    padding: 4px 8px;
+    border-bottom: 1px solid #ccc;
+  }
+  .report table.resp td::before {
+    content: none !important;
+  }
 }
